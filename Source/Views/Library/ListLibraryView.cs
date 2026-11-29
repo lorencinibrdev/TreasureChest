@@ -123,11 +123,10 @@ public class ListLibraryView : IView
             playtimeLabel.SetText(formattedTime);
             playtimeLabel.Visible = !string.IsNullOrEmpty(formattedTime);
             
-            var currentGameState = LibraryService.Instance.GetGameState(gameModel.Id);
-            
-            LibraryItemHelper.ApplyGameState(
-                currentGameState,
-                rowBox,
+            LibraryItemHelper.BindState(
+                listItem,
+                gameModel,
+                rowBox, 
                 picture,
                 gameStateIcon,
                 downloadingSpinner,

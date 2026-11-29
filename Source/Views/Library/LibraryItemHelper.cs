@@ -54,7 +54,7 @@ public static class LibraryItemHelper
         }
     }
     
-    public static void ApplyGameState(
+    private static void ApplyGameState(
         EGameState gameState,
         Widget targetContainer,
         Picture picture,

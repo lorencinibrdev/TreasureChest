@@ -106,11 +106,10 @@ public class GridCompactLibraryView : IView
         
             label.SetText(gameModel.Title);
 
-            var currentGameState = LibraryService.Instance.GetGameState(gameModel.Id);
-
-            LibraryItemHelper.ApplyGameState(
-                currentGameState,
-                mainBox,
+            LibraryItemHelper.BindState(
+                listItem,
+                gameModel,
+                mainBox, 
                 picture,
                 badgeButton,
                 downloadingSpinner,

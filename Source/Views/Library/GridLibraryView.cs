@@ -129,12 +129,11 @@ public class GridLibraryView : IView
             macosIcon.Visible = gameModel.SystemCompatibility.MacOs;
         
             label.SetText(gameModel.Title);
-
-            var currentGameState = LibraryService.Instance.GetGameState(gameModel.Id);
             
-            LibraryItemHelper.ApplyGameState(
-                currentGameState,
-                mainBox,
+            LibraryItemHelper.BindState(
+                listItem,
+                gameModel,
+                mainBox, 
                 picture,
                 badgeButton,
                 downloadingSpinner,
