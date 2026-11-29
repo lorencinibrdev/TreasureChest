@@ -4,6 +4,5 @@ public enum EInstallationType
 {
     Unknown,
     LinuxNative,
-    WindowsInstaller,
-    MacOsInstaller
+    WindowsInstaller
 }

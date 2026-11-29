@@ -65,7 +65,7 @@ public class ListLibraryView : IView
         playTimeLabel.AddCssClass("caption");
         playTimeLabel.AddCssClass("numeric");
         
-        var (windowsIcon, linuxIcon, macOsIcon) = LibraryView.LoadPlatformIcons();
+        var (windowsIcon, linuxIcon) = LibraryView.LoadPlatformIcons();
         
         var platformBox = Box.New(Orientation.Horizontal, 6);
         platformBox.Halign = Align.Center;
@@ -73,7 +73,6 @@ public class ListLibraryView : IView
         platformBox.MarginEnd = 12;
         platformBox.Append(windowsIcon);
         platformBox.Append(linuxIcon);
-        platformBox.Append(macOsIcon);
         
         var gameStateIcon = Image.New();
         gameStateIcon.MarginStart = 16;
@@ -110,11 +109,9 @@ public class ListLibraryView : IView
             
             var windowsIcon = (Image)platformBox.GetFirstChild()!;
             var linuxIcon = (Image)windowsIcon.GetNextSibling()!;
-            var macosIcon = (Image)linuxIcon.GetNextSibling()!;
 
             windowsIcon.Visible = gameModel.SystemCompatibility.Windows;
             linuxIcon.Visible = gameModel.SystemCompatibility.Linux;
-            macosIcon.Visible = gameModel.SystemCompatibility.MacOs;
 
             label.SetText(gameModel.Title);
 

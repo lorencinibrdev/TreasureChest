@@ -86,13 +86,12 @@ public class GridLibraryView : IView
         label.Ellipsize = Pango.EllipsizeMode.End;
         
         // Preparing the icons for the supported platforms:
-        var (windowsIcon, linuxIcon, macOsIcon) = LibraryView.LoadPlatformIcons();
+        var (windowsIcon, linuxIcon) = LibraryView.LoadPlatformIcons();
         
         var platformBox = Box.New(Orientation.Horizontal, 6);
         platformBox.Halign = Align.Center;
         platformBox.Append(windowsIcon);
         platformBox.Append(linuxIcon);
-        platformBox.Append(macOsIcon);
         
         mainBox.Append(imageOverlay);
         mainBox.Append(label);
@@ -122,11 +121,9 @@ public class GridLibraryView : IView
             // Preparing the icons:
             var windowsIcon = (Image)platformBox.GetFirstChild()!;
             var linuxIcon = (Image)windowsIcon.GetNextSibling()!;
-            var macosIcon = (Image)linuxIcon.GetNextSibling()!;
 
             windowsIcon.Visible = gameModel.SystemCompatibility.Windows;
             linuxIcon.Visible = gameModel.SystemCompatibility.Linux;
-            macosIcon.Visible = gameModel.SystemCompatibility.MacOs;
         
             label.SetText(gameModel.Title);
             

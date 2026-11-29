@@ -1,7 +1,6 @@
-namespace TreasureChest.Source.Services.Library;
+namespace TreasureChest.Source.Services.Library.Records;
 
 public readonly record struct SystemCompatibility(
     bool Windows,
-    bool MacOs,
     bool Linux
 );

@@ -9,6 +9,5 @@ public class GogResponseSystemCompatibility
 {
     // Properties:
     [JsonPropertyName("windows")] public bool? Windows { get; init; }
-    [JsonPropertyName("osx")] public bool? MacOs { get; init; }
     [JsonPropertyName("linux")] public bool? Linux { get; init; }
 }

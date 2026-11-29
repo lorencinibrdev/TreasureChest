@@ -442,7 +442,7 @@ public class LibraryView : IView
         Console.WriteLine($"[INFO] - Changing LibraryViewMode: '{targetView.Identifier}' ({_loadedViews.Count} in cache)");
     }
 
-    public static (Image WindowsIcon, Image LinuxIcon, Image MacOsIcon) LoadPlatformIcons()
+    public static (Image WindowsIcon, Image LinuxIcon) LoadPlatformIcons()
     {
         var windowsIcon = Image.NewFromResource("/io/github/lorencinibrdev/TreasureChest/icons/windows-symbolic.svg");
         windowsIcon.PixelSize = 16;
@@ -452,11 +452,7 @@ public class LibraryView : IView
         linuxIcon.PixelSize = 16;
         linuxIcon.TooltipText = "Supports Linux";
         
-        var macosIcon = Image.NewFromResource("/io/github/lorencinibrdev/TreasureChest/icons/macos-symbolic.svg");
-        macosIcon.PixelSize = 16;
-        macosIcon.TooltipText = "Supports MacOS";
-        
-        return (windowsIcon, linuxIcon, macosIcon);
+        return (windowsIcon, linuxIcon);
     }
     
     // Properties:

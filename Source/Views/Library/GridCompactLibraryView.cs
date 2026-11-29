@@ -1,7 +1,6 @@
 using Gtk;
 using TreasureChest.Source.Helpers;
 using TreasureChest.Source.Services.GOG;
-using TreasureChest.Source.Services.Library;
 
 namespace TreasureChest.Source.Views.Library;
 

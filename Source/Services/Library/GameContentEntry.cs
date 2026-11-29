@@ -38,11 +38,6 @@ public class GameContentEntry
                     platforms.Add(new PlatformContent(ESystemPlatform.Windows, [.. languageGroup.Platforms.Windows.Select(MapDownloadItem)]));
                 }
                 
-                if (languageGroup.Platforms.Mac is { Count: > 0 })
-                {
-                    platforms.Add(new PlatformContent(ESystemPlatform.MacOs, [.. languageGroup.Platforms.Mac.Select(MapDownloadItem)]));
-                }
-                
                 if (languageGroup.Platforms.Linux is { Count: > 0 })
                 {
                     platforms.Add(new PlatformContent(ESystemPlatform.Linux, [.. languageGroup.Platforms.Linux.Select(MapDownloadItem)]));

@@ -93,7 +93,6 @@ public class InstallerService
             {
                 EInstallationType.LinuxNative => await RunLinuxNativeInstallAsync(setupFilePath, targetFolderPath),
                 EInstallationType.WindowsInstaller => await RunWindowsInstallAsync(setupFilePath, targetFolderPath),
-                EInstallationType.MacOsInstaller => await RunMacOsInstallAsync(setupFilePath, targetFolderPath),
                 _ => false
             };
         });
@@ -185,9 +184,6 @@ public class InstallerService
         
         if (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
             return EInstallationType.WindowsInstaller;
-        
-        if (extension.Equals(".dmg", StringComparison.OrdinalIgnoreCase))
-            return EInstallationType.MacOsInstaller;
         
         return EInstallationType.Unknown;
     }
@@ -529,12 +525,6 @@ public class InstallerService
             Console.WriteLine($"[ERROR] - Windows InnoExtract install failed: {e.Message}");
             return false;
         }
-    }
-    
-    private static async Task<bool> RunMacOsInstallAsync(string setupFilePath, string targetFolderPath)
-    {
-        // TODO: Handle macOS install?
-        throw new NotImplementedException("[ERROR] - MacOS installation is not implemented.");
     }
 
     private static void MakeGameBinariesExecutable(string targetDir)

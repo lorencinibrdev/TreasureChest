@@ -4,5 +4,4 @@ public enum ESystemPlatform
 {
     Linux,
     Windows,
-    MacOs,
 }

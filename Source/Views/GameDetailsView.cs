@@ -26,7 +26,7 @@ public partial class GameDetailsView : IView
     private readonly Label _descriptionLabel;
     private readonly Stack _mainButtonStack;
     private readonly GameEntry _game;
-    private readonly Adw.Spinner _loadingSpinner;
+    private readonly Spinner _loadingSpinner;
     private readonly Box _contentBox;
     private uint _installProgressPulseTimeoutId;
     
@@ -92,7 +92,7 @@ public partial class GameDetailsView : IView
         contentClamp.MarginStart = 24;
         contentClamp.MarginEnd = 24;
 
-        _loadingSpinner = Adw.Spinner.New();
+        _loadingSpinner = Spinner.New();
         _loadingSpinner.SetSizeRequest(48, 48);
         _loadingSpinner.Halign = Align.Center;
         _loadingSpinner.Valign = Align.Center;
@@ -665,10 +665,9 @@ public partial class GameDetailsView : IView
             var expanderRow = ExpanderRow.New();
             expanderRow.Title = languageString;
 
-            var (windowsIcon, linuxIcon, macOsIcon) = LibraryView.LoadPlatformIcons();
+            var (windowsIcon, linuxIcon) = LibraryView.LoadPlatformIcons();
             windowsIcon.Visible = false;
             linuxIcon.Visible = false;
-            macOsIcon.Visible = false;
             
             foreach (var platform in availablePlatforms.Reverse())
             {
@@ -679,9 +678,6 @@ public partial class GameDetailsView : IView
                         break;
                     case ESystemPlatform.Linux:
                         linuxIcon.Visible = true;
-                        break;
-                    case ESystemPlatform.MacOs:
-                        macOsIcon.Visible = true;
                         break;
                 }
 
@@ -706,7 +702,6 @@ public partial class GameDetailsView : IView
             
             iconsBox.Append(windowsIcon);
             iconsBox.Append(linuxIcon);
-            iconsBox.Append(macOsIcon);
 
             expanderRow.AddSuffix(iconsBox);
             listBox.Append(expanderRow);

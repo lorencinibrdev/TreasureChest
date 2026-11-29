@@ -24,7 +24,6 @@ public class GameEntry
 
         PlatformCompatibility = new SystemCompatibility(
             systemCompatibility.Windows ?? false,
-            systemCompatibility.MacOs ?? false,
             systemCompatibility.Linux ?? false
         );
 
