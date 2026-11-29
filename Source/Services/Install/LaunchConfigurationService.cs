@@ -21,8 +21,8 @@ public partial class LaunchConfigurationService
     
     public void CreateAndSaveLaunchConfiguration(InstalledGameManifest installManifest)
     {
-        var targetFileName = $"mainLaunchParameters_{installManifest.PrimaryTask.RunnerType.ToString().ToLowerInvariant()}.json";
-        var targetFilePath = Path.Combine(installManifest.InstallDirectoryPath, targetFileName);
+        var targetFileName = $"{LaunchParametersFileNamePrefix}_{installManifest.PrimaryTask.RunnerType.ToString().ToLowerInvariant()}.json";
+        var targetFilePath = Path.Combine(installManifest.InstallDirectoryPath, ".treasurechest", targetFileName);
 
         var jsonText = string.Empty;
         
@@ -80,7 +80,7 @@ public partial class LaunchConfigurationService
                         ? Path.Combine(installManifest.InstallDirectoryPath, installManifest.PrimaryTask.WorkingDirectory)
                         : installManifest.InstallDirectoryPath,
                     CustomArguments = installManifest.PrimaryTask.Arguments,
-                    PrefixPath = Path.Combine(installManifest.InstallDirectoryPath, "pfx")
+                    PrefixPath = Path.Combine(installManifest.InstallDirectoryPath, ".treasurechest", "wineprefix")
                 };
 
                 jsonText = JsonSerializer.Serialize(wineLaunchConfig, _serializerOptions);
@@ -112,8 +112,13 @@ public partial class LaunchConfigurationService
             || !Directory.Exists(installManifest.InstallDirectoryPath))
             return false;
         
+        var treasureChestSubFolderPath = Path.Combine(installManifest.InstallDirectoryPath, ".treasurechest");
+
+        if (!Directory.Exists(treasureChestSubFolderPath))
+            return false;
+        
         var configFilePath = Directory
-            .EnumerateFiles(installManifest.InstallDirectoryPath, "mainLaunchParameters_*.json", SearchOption.TopDirectoryOnly)
+            .EnumerateFiles(treasureChestSubFolderPath, $"{LaunchParametersFileNamePrefix}_*.json", SearchOption.TopDirectoryOnly)
             .FirstOrDefault();
 
         if (string.IsNullOrWhiteSpace(configFilePath))
@@ -249,6 +254,7 @@ public partial class LaunchConfigurationService
     
     // Properties:
     public static LaunchConfigurationService Instance { get; } = new();
+    private static string LaunchParametersFileNamePrefix => "launch_parameters";
     
     // Some Regex pre-compiled patterns:
     [GeneratedRegex("""-conf\s+"?([^"\s]+)"?""")] private static partial Regex DosBoxConfigFiles();

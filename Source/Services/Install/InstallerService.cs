@@ -99,6 +99,10 @@ public class InstallerService
 
         if (installedSuccessfully)
         {
+            // Checking if the application folder exists and creating it if not:
+            var treasureChestFolderPath = Path.Combine(targetFolderPath, ".treasurechest");
+            Directory.CreateDirectory(treasureChestFolderPath);
+            
             // Parsing the .info files (if any):
             if (!TryParseInfoFiles(gameEntry, targetFolderPath, out var primaryTask, out var otherTasksList))
             {
@@ -565,9 +569,19 @@ public class InstallerService
 
     private void RegisterInstallation(InstalledGameManifest manifest)
     {
-        var manifestPath = Path.Combine(ManifestsDirectory, $"{manifest.GameSlug}.json");
+        // First, we define the subfolder inside the installation path:
+        var treasureChestFolderPath = Path.Join(manifest.InstallDirectoryPath, ".treasurechest");
+        var manifestFileName = $"{manifest.GameSlug}.json";
+        
+        // Saving the manifest to both the installation folder, and the local folder:
+        var localManifestPath = Path.Combine(ManifestsDirectory, manifestFileName);
+        var installDirManifestPath = Path.Combine(treasureChestFolderPath, manifestFileName);
+        
         var json = JsonSerializer.Serialize(manifest, _serializerOptions);
-        File.WriteAllText(manifestPath, json);
+        
+        File.WriteAllText(localManifestPath, json);
+        File.WriteAllText(installDirManifestPath, json);
+        
         _manifestCache[manifest.GameSlug] = manifest;
     }
     
