@@ -6,11 +6,8 @@ using TreasureChest.Source.Dialogs;
 using TreasureChest.Source.Helpers;
 using TreasureChest.Source.Services.Downloads;
 using TreasureChest.Source.Services.GOG;
-using TreasureChest.Source.Services.Install;
-using TreasureChest.Source.Services.Launcher;
 using TreasureChest.Source.Services.Library;
 using TreasureChest.Source.Services.Library.Records;
-using TreasureChest.Source.Services.Runners;
 using TreasureChest.Source.Views.Library;
 using Spinner = Adw.Spinner;
 
@@ -215,7 +212,7 @@ public partial class GameDetailsView : IView
         _mainButtonStack.TransitionType = StackTransitionType.Crossfade;
         _mainButtonStack.Halign = Align.Start;
         
-        UpdateMainButtonStack();
+        CreateMainButtonStack();
         
         controlsBox.Append(_mainButtonStack);
         controlsBox.Append(statsBox);
@@ -345,247 +342,20 @@ public partial class GameDetailsView : IView
         });
     }
 
-    private void UpdateMainButtonStack()
+    private void CreateMainButtonStack()
     {
+        // Adding the buttons to the stack:
+        _mainButtonStack.AddNamed(GameDetailsHelper.CreatePlayButton(_parentWindow, _game, _mainButtonStack), nameof(EGameState.Installed));
+        _mainButtonStack.AddNamed(GameDetailsHelper.CreateDownloadButton(), nameof(EGameState.Available));
+        _mainButtonStack.AddNamed(GameDetailsHelper.CreateRunningButton(), nameof(EGameState.Running));
+        _mainButtonStack.AddNamed(GameDetailsHelper.CreateDownloadedButton(_parentWindow, _game), nameof(EGameState.Downloaded));
+        _mainButtonStack.AddNamed(GameDetailsHelper.CreateDownloadingProgressBar(_game, out _downloadProgressBar, out _downloadStatusLabel), nameof(EGameState.Downloading));
+        _mainButtonStack.AddNamed(GameDetailsHelper.CreateInstallingProgressBar(), nameof(EGameState.Installing));
+        _mainButtonStack.AddNamed(GameDetailsHelper.CreateUninstallingProgressBar(), nameof(EGameState.Uninstalling));
+        _mainButtonStack.AddNamed(GameDetailsHelper.CreateRunnerSetupButton(), "runner-setup");
+     
         // Checking the current state of the game:
         var currentGameState = LibraryService.Instance.GetGameState(_game.Id);
-
-        // Do we have the play button already?
-        if (_mainButtonStack.GetChildByName(nameof(EGameState.Installed)) is not SplitButton)
-        {
-            // The popover data:
-            var installedGameOptionsPopover = Popover.New();
-            var installedGameOptionsBox = Box.New(Orientation.Vertical, 12);
-            installedGameOptionsPopover.Child = installedGameOptionsBox;
-         
-            var uninstallButton = Button.NewWithLabel("Uninstall");
-
-            uninstallButton.OnClicked += (_, _) =>
-            {
-                installedGameOptionsPopover.Popdown();
-                ConfirmUninstallDialog.Show(_parentWindow, _game);
-            };
-            
-            var configureLaunchParametersButton = Button.NewWithLabel("Change Launch Parameters");
-
-            configureLaunchParametersButton.OnClicked += (_, _) =>
-            {
-                installedGameOptionsPopover.Popdown();
-                var modal = new LaunchParametersDialog(_parentWindow, _game);
-                modal.Present();
-            };
-            
-            var openLogButton = Button.NewWithLabel("Open Last Execution Log");
-            openLogButton.Sensitive = LauncherService.Instance.TryGetLastLogPath(_game.Id, out _);
-            openLogButton.OnClicked += (_, _) => OpenLogFile(_game.Id);
-            
-            installedGameOptionsBox.Append(uninstallButton);
-            installedGameOptionsBox.Append(configureLaunchParametersButton);
-            installedGameOptionsBox.Append(openLogButton);
-            
-            // The button:
-            var playSplitButton = SplitButton.New();
-            playSplitButton.Label = "Play!";
-            playSplitButton.AddCssClass("suggested-action");
-            playSplitButton.AddCssClass("pill");
-            playSplitButton.Popover = installedGameOptionsPopover;
-
-            playSplitButton.OnClicked += OnPlaySplitButtonOnOnClicked;
-
-            _mainButtonStack.AddNamed(playSplitButton, nameof(EGameState.Installed));
-
-            async void OnPlaySplitButtonOnOnClicked(SplitButton splitButton, EventArgs eventArgs)
-            {
-                try
-                {
-                    var exitCode = await LauncherService.Instance.LaunchGameAsync(gameEntry: _game, CancellationToken.None, onMissingRunner: async runnerType =>
-                    {
-                        var shouldDownload = await MissingRunnerDialog.ShowAsync(_parentWindow, _game, runnerType);
-
-                        if (!shouldDownload) return false;
-
-                        _mainButtonStack.SetVisibleChildName("runner-setup");
-
-                        try
-                        {
-                            var downloadUrl = RunnerManagerService.GetDownloadUrlForRunner(runnerType);
-                            var installed = await RunnerManagerService.Instance.InstallRunnerAsync(runnerType, downloadUrl);
-
-                            if (!installed)
-                            {
-                                _parentWindow.ShowToastNotification($"Failed to install {runnerType} runner.");
-                            }
-
-                            return installed;
-                        }
-                        finally
-                        {
-                            _mainButtonStack.SetVisibleChildName(nameof(EGameState.Installed));
-                        }
-                    });
-
-                    var hasLog = LauncherService.Instance.TryGetLastLogPath(_game.Id, out _);
-                    openLogButton.Sensitive = hasLog;
-
-                    if (exitCode == 0 || !hasLog) return;
-
-                    var toast = Toast.New($"{_game.Title.EscapeMarkup()} exited with code {exitCode}");
-                    toast.ButtonLabel = "Open Log File";
-                    toast.Timeout = 6;
-                    toast.OnButtonClicked += (_, _) => OpenLogFile(_game.Id);
-                    _parentWindow.ShowToastNotification(toast);
-                }
-                catch (Exception e)
-                {
-                    await Console.Out.WriteLineAsync($"[ERROR] - Failed to launch {_game.Slug}: {e.Message}");
-                }
-            }
-        }
-        
-        // Now, checking for the available state:
-        if (_mainButtonStack.GetChildByName(nameof(EGameState.Available)) is not MenuButton)
-        {
-            // The download options MenuButton, with it's popover:
-            var downloadMenuButton = MenuButton.New();
-            downloadMenuButton.Label = "Download";
-            downloadMenuButton.AddCssClass("suggested-action");
-            downloadMenuButton.AddCssClass("pill");
-            downloadMenuButton.Sensitive = false;
-            
-            _mainButtonStack.AddNamed(downloadMenuButton, nameof(EGameState.Available));
-        }
-        
-        // Now, checking for the running state:
-        if (_mainButtonStack.GetChildByName(nameof(EGameState.Running)) is not MenuButton)
-        {
-            // The download options MenuButton, with it's popover:
-            var runningMenuButton = MenuButton.New();
-            runningMenuButton.Label = "Running...";
-            runningMenuButton.AddCssClass("suggested-action");
-            runningMenuButton.AddCssClass("pill");
-            runningMenuButton.Sensitive = false;
-            
-            _mainButtonStack.AddNamed(runningMenuButton, nameof(EGameState.Running));
-        }
-        
-        // Checking for the downloaded state:
-        if (_mainButtonStack.GetChildByName(nameof(EGameState.Downloaded)) is not SplitButton)
-        {
-            // The button:
-            var installSplitButton = SplitButton.New();
-            installSplitButton.AddCssClass("suggested-action");
-            installSplitButton.AddCssClass("pill");
-            installSplitButton.Label = "Install Game";
-            
-            // The menu button, with the popover options:
-            var downloadedGameOptionsPopover = Popover.New();
-            var downloadedGameOptionsBox = Box.New(Orientation.Vertical, 6);
-            
-            // The buttons on the popover:
-            var clearDownloadedDataButton = Button.NewWithLabel("Clear Downloaded Data");
-            downloadedGameOptionsBox.Append(clearDownloadedDataButton);
-            
-            clearDownloadedDataButton.OnClicked += (_, _) =>
-            {
-                ConfirmClearDownloadedData(_game);
-            };
-            
-            downloadedGameOptionsPopover.Child = downloadedGameOptionsBox;
-            
-            installSplitButton.Popover = downloadedGameOptionsPopover;
-            installSplitButton.OnClicked += (_, _) =>
-            {
-                if (!DownloadQueueService.Instance.TryGetDownloadManifest(_game.Slug, out var downloadManifest))
-                    return;
-                
-                _ = InstallerService.Instance.InstallAsync(_game, downloadManifest);
-            };
-
-            _mainButtonStack.AddNamed(installSplitButton, nameof(EGameState.Downloaded));
-        }
-        
-        // Checking for the downloading state:
-        if (_mainButtonStack.GetChildByName(nameof(EGameState.Downloading)) is null)
-        {
-            var downloadingBox = Box.New(Orientation.Horizontal, 12);
-            downloadingBox.Valign = Align.Center;
-
-            var progressInfoBox = Box.New(Orientation.Vertical, 6);
-            progressInfoBox.Valign = Align.Center;
-            
-            _downloadProgressBar = ProgressBar.New();
-            _downloadProgressBar.ShowText = false;
-            _downloadProgressBar.SetSizeRequest(220, -1);
-
-            _downloadStatusLabel = Label.New("Downloading... 0.0%");
-            _downloadStatusLabel.Xalign = 0;
-            _downloadStatusLabel.AddCssClass("caption-heading");
-            _downloadStatusLabel.AddCssClass("numeric");
-            
-            progressInfoBox.Append(_downloadStatusLabel);
-            progressInfoBox.Append(_downloadProgressBar);
-            
-            var cancelButton = Button.NewFromIconName("process-stop-symbolic");
-            cancelButton.TooltipText = "Cancel Download";
-            cancelButton.Valign = Align.Center;
-            cancelButton.AddCssClass("circular");
-            cancelButton.AddCssClass("osd");
-            
-            cancelButton.OnClicked += (_, _) =>
-            {
-                DownloadQueueService.CancelDownload(_game.Id, _game.Slug);
-            };
-            
-            downloadingBox.Append(progressInfoBox);
-            downloadingBox.Append(cancelButton);
-
-            _mainButtonStack.AddNamed(downloadingBox, nameof(EGameState.Downloading));
-        }
-        
-        // Checking for the installing state:
-        if (_mainButtonStack.GetChildByName(nameof(EGameState.Installing)) is not ProgressBar)
-        {
-            var installProgressBar = ProgressBar.New();
-            installProgressBar.SetSizeRequest(220, -1);
-            installProgressBar.Text = "Installing...";
-            installProgressBar.ShowText = true;
-            installProgressBar.Vexpand = false;
-
-            _mainButtonStack.AddNamed(installProgressBar, nameof(EGameState.Installing));
-        }
-        
-        // Checking for the uninstalling state:
-        if (_mainButtonStack.GetChildByName(nameof(EGameState.Uninstalling)) is not ProgressBar)
-        {
-            var uninstallProgressBar = ProgressBar.New();
-            uninstallProgressBar.SetSizeRequest(220, -1);
-            uninstallProgressBar.Text = "Uninstalling...";
-            uninstallProgressBar.ShowText = true;
-            uninstallProgressBar.Vexpand = false;
-
-            _mainButtonStack.AddNamed(uninstallProgressBar, nameof(EGameState.Uninstalling));
-        }
-        
-        // Checking for the setting up the runners:
-        if (_mainButtonStack.GetChildByName("runner-setup") is null)
-        {
-            var spinner = Spinner.New();
-            var statusLabel = Label.New("Preparing Runner...");
-            statusLabel.AddCssClass("numeric");
-            
-            var statusBox = Box.New(Orientation.Horizontal, 8);
-            statusBox.Halign = Align.Center;
-            statusBox.Append(spinner);
-            statusBox.Append(statusLabel);
-
-            var busyButton = Button.New();
-            busyButton.Child = statusBox;
-            busyButton.Sensitive = false;
-            busyButton.AddCssClass("pill");
-
-            _mainButtonStack.AddNamed(busyButton, "runner-setup");
-        }
-        
         _mainButtonStack.SetVisibleChildName(currentGameState.ToString());
     }
     
@@ -768,48 +538,6 @@ public partial class GameDetailsView : IView
             // ignored
         }
     }
-    
-    private void ConfirmClearDownloadedData(GameEntry gameEntry)
-    {
-        var extraBox = Box.New(Orientation.Vertical, 12);
-        extraBox.MarginTop = 12;
-        extraBox.MarginBottom = 12;
-        
-        var titleLabel = Label.New(gameEntry.Title);
-        titleLabel.AddCssClass("title-4");
-
-        var warningLabel = Label.New(I18n._("This will delete all downloaded files."));
-        warningLabel.Wrap = true;
-        warningLabel.Justify = Justification.Center;
-        warningLabel.AddCssClass("warning");
-        
-        extraBox.Append(titleLabel);
-        extraBox.Append(warningLabel);
-        
-        var dialog = Adw.MessageDialog.New(
-            parent: _parentWindow,
-            heading: I18n._("Clear Downloaded Installer Data?"),
-            body: I18n._("Are you sure you want to completely delete the downloaded installers for the game?"));
-
-        dialog.ExtraChild = extraBox;
-        
-        dialog.AddResponse("cancel", I18n._("Cancel"));
-        dialog.AddResponse("clear", I18n._("Clear"));
-        
-        dialog.SetResponseAppearance("clear", ResponseAppearance.Destructive);
-        dialog.SetDefaultResponse("cancel");
-        dialog.SetCloseResponse("cancel");
-
-        dialog.OnResponse +=  (_, args) =>
-        {
-            if (args.Response == "clear")
-            {
-                DownloadQueueService.Instance.ClearDownloadedFiles(gameEntry);
-            }
-        };
-        
-        dialog.Present();
-    }
 
     private void PopulateContentGroups(GameContentEntry contentEntry)
     {
@@ -939,15 +667,6 @@ public partial class GameDetailsView : IView
         return text.Trim();
     }
 
-    public static void OpenLogFile(long gameId)
-    {
-        if (!LauncherService.Instance.TryGetLastLogPath(gameId, out var logPath))
-            return;
-
-        var fileUri = new Uri(logPath).AbsoluteUri;
-        Gio.Functions.AppInfoLaunchDefaultForUri(fileUri, null);
-    }
-    
     // Properties:
     public string Identifier => "GameDetailsView";
     public Widget RootWidget => _rootOverlay;
