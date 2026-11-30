@@ -15,68 +15,90 @@ public static class GameDetailsHelper
 {
     public static Widget CreatePlayButton(MainWindow parentWindow, GameEntry gameEntry, Stack mainButtonStack)
     {
-        // The popover data:
-        var installedGameOptionsPopover = Popover.New();
-        var installedGameOptionsBox = Box.New(Orientation.Vertical, 12);
-        installedGameOptionsPopover.Child = installedGameOptionsBox;
-         
-        var uninstallButton = Button.NewWithLabel("Uninstall");
-
-        uninstallButton.OnClicked += (_, _) =>
-        {
-            installedGameOptionsPopover.Popdown();
-            ConfirmUninstallDialog.Show(parentWindow, gameEntry);
-        };
-            
-        var configureLaunchParametersButton = Button.NewWithLabel("Change Launch Parameters");
-
-        configureLaunchParametersButton.OnClicked += (_, _) =>
-        {
-            installedGameOptionsPopover.Popdown();
-            var modal = new LaunchParametersDialog(parentWindow, gameEntry);
-            modal.Present();
-        };
-            
-        var openLogButton = Button.NewWithLabel("Open Last Execution Log");
-        openLogButton.Sensitive = LauncherService.Instance.TryGetLastLogPath(gameEntry.Id, out _);
-        
-        openLogButton.OnClicked += (_, _) =>
-        {
-            OpenLogFile(gameEntry.Id);
-            installedGameOptionsPopover.Popdown();
-        };
-        
-        installedGameOptionsBox.OnShow += (sender, args) =>
-        {
-            openLogButton.Sensitive = LauncherService.Instance.TryGetLastLogPath(gameEntry.Id, out _);
-        };
-            
-        installedGameOptionsBox.Append(uninstallButton);
-        installedGameOptionsBox.Append(configureLaunchParametersButton);
-        installedGameOptionsBox.Append(openLogButton);
-            
-        // The button:
         var playSplitButton = SplitButton.New();
         playSplitButton.Label = "Play!";
         playSplitButton.AddCssClass("suggested-action");
         playSplitButton.AddCssClass("pill");
-        playSplitButton.Popover = installedGameOptionsPopover;
-
+        
         playSplitButton.OnClicked += async (sender, args) =>
         {
-            // Launching the game, and checking the results:
             _ = await LaunchGameWithRunnerCheckAsync(parentWindow, gameEntry, isInstallingRunner =>
             {
                 mainButtonStack.SetVisibleChildName(isInstallingRunner
                     ? "runner-setup"
                     : nameof(EGameState.Installed));
             });
-            
-            var hasLog = LauncherService.Instance.TryGetLastLogPath(gameEntry.Id, out _);
-            openLogButton.Sensitive = hasLog;
         };
-
+        
+        playSplitButton.Popover = CreateInstalledGamePopoverOptions(parentWindow, gameEntry);
+        
         return playSplitButton;
+    }
+
+    public static PopoverMenu CreateInstalledGamePopoverOptions(MainWindow parentWindow, GameEntry gameEntry, bool shouldIncludePlayButton = false)
+    {
+        var rootMenu = Gio.Menu.New();
+        var actionGroup = Gio.SimpleActionGroup.New();
+        
+        // First, the Primary section:
+        var primarySection = Gio.Menu.New();
+        
+        if (shouldIncludePlayButton)
+        {
+            AppendMenuAction(primarySection, actionGroup, $"Play '{gameEntry.Title}'", "play", async void () =>
+            {
+                try
+                {
+                    _ = await LaunchGameWithRunnerCheckAsync(parentWindow, gameEntry, null);    // No need to update button states in the context menu
+                }
+                catch (Exception)
+                {
+                    // ignored
+                }
+            });
+        }
+        
+        var openLogAction = AppendMenuAction(primarySection, actionGroup, "Open Last Execution Log", "open-last-log", void () =>
+        {
+            OpenLogFile(gameEntry.Id);
+        });
+        
+        AppendMenuAction(primarySection, actionGroup, "Uninstall", "uninstall", void () =>
+        {
+            ConfirmUninstallDialog.Show(parentWindow, gameEntry);
+        });
+        
+        AppendMenuAction(primarySection, actionGroup, "Change Launch Parameters", "change-launch-parameters", void () =>
+        {
+            var modal = new LaunchParametersDialog(parentWindow, gameEntry);
+            modal.Present();
+        });
+        
+        if (primarySection.GetNItems() > 0)
+        {
+            rootMenu.AppendSection(null, primarySection);
+        }
+        
+        var popoverMenu = PopoverMenu.NewFromModel(rootMenu);
+        popoverMenu.InsertActionGroup("game", actionGroup);
+        
+        // Enabling or disabling the log action:
+        popoverMenu.OnShow += (sender, args) =>
+        {
+            openLogAction.Enabled = LauncherService.Instance.TryGetLastLogPath(gameEntry.Id, out _);
+        };
+        
+        return popoverMenu;
+    }
+    
+    private static Gio.SimpleAction AppendMenuAction(Gio.Menu menu, Gio.SimpleActionGroup actionGroup, string label, string actionName, Action callback)
+    {
+        var action = Gio.SimpleAction.New(actionName, null);
+        action.OnActivate += (_, _) => callback();
+        actionGroup.AddAction(action);
+        menu.Append(label, $"game.{actionName}");
+
+        return action;
     }
 
     public static Widget CreateDownloadButton()
