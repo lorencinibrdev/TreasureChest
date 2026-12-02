@@ -166,12 +166,6 @@ public class PreferencesDialog
         
         // Add runner rows dynamically
         downloadsGroup.Add(CreateRuntimeRow(
-            runnerType: ERunnerType.InnoExtract, 
-            displayName: "InnoExtract", 
-            description: "Extracts GOG installers directly, via command line"
-        ));
-        
-        downloadsGroup.Add(CreateRuntimeRow(
             runnerType: ERunnerType.DosBox, 
             displayName: "DOSBox Staging", 
             description: "DOS game emulator"
@@ -292,7 +286,7 @@ public class PreferencesDialog
                 spinner.MarginEnd = 8;
 
                 var downloadUrl = RunnerManagerService.GetDownloadUrlForRunner(runnerType);
-                var success = await RunnerManagerService.Instance.InstallRunnerAsync(runnerType, downloadUrl);
+                var success = await RunnerManagerService.InstallRunnerAsync(runnerType, downloadUrl);
                 
                 spinner.Spinning = false;
                 spinner.Visible = false;

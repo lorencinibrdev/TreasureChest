@@ -88,9 +88,6 @@ public partial class LaunchConfigurationService
             case ERunnerType.Proton:
                 
                 break;
-            case ERunnerType.InnoExtract:
-                
-                break;
             case ERunnerType.Unknown:
                 
                 break;

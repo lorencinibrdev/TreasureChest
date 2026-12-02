@@ -1,6 +1,6 @@
 namespace TreasureChest.Source.Services.Runners;
 
-public class RunnerInfo
+public record RunnerInfo
 {
     // Properties:
     public ERunnerType Type { get; init; }

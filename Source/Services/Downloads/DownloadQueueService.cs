@@ -18,6 +18,12 @@ public class DownloadQueueService
     private readonly Lock _manifestWriteLock = new();
     private const string ManifestFileName = "download_manifest.json";
     private const int AllocationSizeInBytes = 81920;
+    private static readonly string[] CompoundExtensions = [
+        ".tar.xz", 
+        ".tar.gz", 
+        ".tar.bz2", 
+        ".tar.zst"
+    ];
 
     private DownloadQueueService()
     {
@@ -30,6 +36,8 @@ public class DownloadQueueService
         {
             Timeout = TimeSpan.FromHours(2)
         };
+        
+        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("TreasureChest-App/1.0");
         
         // Loading the already downloaded entries in the disk:
         var downloadsDir = SettingsService.Instance.DownloadsFolder;
@@ -123,6 +131,58 @@ public class DownloadQueueService
                 t.GameId == gameId &&
                 t.Status is EDownloadStatus.Queued or EDownloadStatus.Downloading or EDownloadStatus.Validating)
         ];
+    }
+    
+    public async Task<string?> DownloadFileAsync(string downloadUrl, string targetDir)
+    {
+        await Console.Out.WriteLineAsync($"[INFO] - Downloading file from URL: {downloadUrl}");
+        await Console.Out.WriteLineAsync($"[INFO] - Download will be saved into: {targetDir}");
+     
+        if (string.IsNullOrWhiteSpace(downloadUrl) || string.IsNullOrWhiteSpace(targetDir))
+        {
+            await Console.Out.WriteLineAsync("[ERROR] - Could not download file due to invalid inputs.");
+            return null;
+        }
+        
+        Directory.CreateDirectory(targetDir);
+        
+        // Checking if we can find the extension from the download URL:
+        var targetFileExtension = ExtractExtensionFromDownloadUrl(downloadUrl);
+        var targetFilePath = Path.Combine(targetDir, $"{Guid.NewGuid()}{targetFileExtension}");
+
+        try
+        {
+            using var response = await _httpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead);
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            await using var fileStream = new FileStream(targetFilePath, FileMode.Create, FileAccess.Write);
+            await stream.CopyToAsync(fileStream);
+            
+            await Console.Out.WriteLineAsync($"[INFO] - Download complete! Final file: {targetFilePath}");
+
+            return targetFilePath;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"[ERROR] - Failed to download the requested file: {e.Message}]");
+            return null;
+        }
+    }
+    
+    private static string ExtractExtensionFromDownloadUrl(string downloadUrl)
+    {
+        if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var convertedUri))
+            return string.Empty;
+
+        var fileName = Path.GetFileName(convertedUri.AbsolutePath);
+
+        foreach (var extension in CompoundExtensions)
+        {
+            if (fileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                return extension;
+        }
+        
+        return Path.GetExtension(fileName);
     }
 
     private async Task ProcessTaskAsync(DownloadTask task)

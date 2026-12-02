@@ -269,7 +269,7 @@ public static class GameDetailsHelper
                     try
                     {
                         var downloadUrl = RunnerManagerService.GetDownloadUrlForRunner(runnerType);
-                        var installed = await RunnerManagerService.Instance.InstallRunnerAsync(runnerType, downloadUrl);
+                        var installed = await RunnerManagerService.InstallRunnerAsync(runnerType, downloadUrl);
 
                         if (!installed)
                         {

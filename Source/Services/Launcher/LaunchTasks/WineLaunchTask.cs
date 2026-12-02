@@ -27,7 +27,7 @@ public class WineLaunchTask : ILaunchTask
             Console.WriteLine("[INFO] - WINE (Kron4ek) runner not found. Attempting to download...");
             
             var downloadUrl = RunnerManagerService.GetDownloadUrlForRunner(ERunnerType.Wine);
-            var installed = await RunnerManagerService.Instance.InstallRunnerAsync(ERunnerType.Wine, downloadUrl);
+            var installed = await RunnerManagerService.InstallRunnerAsync(ERunnerType.Wine, downloadUrl);
 
             if (!installed)
             {

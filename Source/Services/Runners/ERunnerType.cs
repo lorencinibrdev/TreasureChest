@@ -7,6 +7,5 @@ public enum ERunnerType
     ScummVm,
     Wine,
     Proton,
-    InnoExtract,
     Unknown
 }

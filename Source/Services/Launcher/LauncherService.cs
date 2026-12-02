@@ -14,10 +14,7 @@ public class LauncherService
     // Private Members:
     private readonly ConcurrentDictionary<long, string> _lastLogPaths = [];
     
-    private LauncherService()
-    {
-        
-    }
+    private LauncherService() { }
 
     public async Task<int> LaunchGameAsync(GameEntry gameEntry, CancellationToken cancellationToken, Func<ERunnerType, Task<bool>>? onMissingRunner = null)
     {
@@ -27,14 +24,17 @@ public class LauncherService
             return -1;
         }
 
-        var runnerInformation = RunnerManagerService.GetRunnerInformation(launchConfiguration.RunnerType);
-
-        if (string.IsNullOrWhiteSpace(runnerInformation.ExecutablePath) && runnerInformation.Type != ERunnerType.Native)
+        if (launchConfiguration.RunnerType != ERunnerType.Native)
         {
-            if (onMissingRunner is null || !await onMissingRunner(launchConfiguration.RunnerType))
+            var runnerInformation = RunnerManagerService.GetRunnerInformation(launchConfiguration.RunnerType);
+
+            if (string.IsNullOrWhiteSpace(runnerInformation.ExecutablePath) && runnerInformation.Type != ERunnerType.Native)
             {
-                await Console.Out.WriteLineAsync($"$[ERROR] - Launch aborted: Missing runner type '{launchConfiguration.RunnerType}' for '{gameEntry.Slug}'", cancellationToken);
-                return -1;
+                if (onMissingRunner is null || !await onMissingRunner(launchConfiguration.RunnerType))
+                {
+                    await Console.Out.WriteLineAsync($"$[ERROR] - Launch aborted: Missing runner type '{launchConfiguration.RunnerType}' for '{gameEntry.Slug}'", cancellationToken);
+                    return -1;
+                }
             }
         }
         

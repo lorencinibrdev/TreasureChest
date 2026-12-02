@@ -5,6 +5,7 @@ using TreasureChest.Source.Helpers;
 using TreasureChest.Source.Services.Downloads;
 using TreasureChest.Source.Services.Library;
 using TreasureChest.Source.Services.Runners;
+using TreasureChest.Source.Services.Tools;
 
 namespace TreasureChest.Source.Services.Install;
 
@@ -359,7 +360,9 @@ public class InstallerService
     {
         var tempExtractPath = Path.Combine(Path.GetTempPath(), $"TreasureChest_Install_{Guid.NewGuid()}");
 
-        if (!RunnerManagerService.IsCommandAvailable("unzip"))
+        var unzipPath = await ToolsManagerService.GetToolExecutablePathAsync(EToolType.Unzip);
+
+        if (string.IsNullOrWhiteSpace(unzipPath) || !File.Exists(unzipPath))
         {
             await Console.Out.WriteLineAsync("[ERROR] - 'unzip' is not installed on this system. Cannot proceed.");
             return false;
@@ -371,7 +374,7 @@ public class InstallerService
 
             var processStartInfo = new ProcessStartInfo
             {
-                FileName = "unzip",
+                FileName = unzipPath,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -454,29 +457,19 @@ public class InstallerService
     private static async Task<bool> RunWindowsInstallAsync(string setupFilePath, string targetFolderPath)
     {
         // Using innoextract to extract the game data:
-        var innoRunner = RunnerManagerService.GetRunnerInformation(ERunnerType.InnoExtract);
+        var innoExtractPath = await ToolsManagerService.GetToolExecutablePathAsync(EToolType.InnoExtract);
 
-        if (string.IsNullOrWhiteSpace(innoRunner.ExecutablePath) || !File.Exists(innoRunner.ExecutablePath))
+        if (string.IsNullOrWhiteSpace(innoExtractPath) || !File.Exists(innoExtractPath))
         {
-            Console.WriteLine("[INFO] - InnoExtract runner not found. Attempting to download...");
-
-            var downloadUrl = RunnerManagerService.GetDownloadUrlForRunner(ERunnerType.InnoExtract);
-            var installed = await RunnerManagerService.Instance.InstallRunnerAsync(ERunnerType.InnoExtract, downloadUrl);
-
-            if (!installed)
-            {
-                Console.WriteLine("[ERROR] - InnoExtract installation failed.");
-                return false;
-            }
-
-            innoRunner = RunnerManagerService.GetRunnerInformation(ERunnerType.InnoExtract);
+            Console.WriteLine("[INFO] - InnoExtract runner not found. Cannot proceed with installation.");
+            return false;
         }
         
         Directory.CreateDirectory(targetFolderPath);
 
         var processStartInfo = new ProcessStartInfo
         {
-            FileName = innoRunner.ExecutablePath,
+            FileName = innoExtractPath,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
