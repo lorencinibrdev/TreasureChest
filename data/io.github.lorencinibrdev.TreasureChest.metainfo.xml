@@ -2,16 +2,34 @@
 <component type="desktop-application">
     <id>io.github.lorencinibrdev.TreasureChest</id>
     <metadata_license>CC0-1.0</metadata_license>
-    <project_license>GPL-3.0-or-later</project_license>
+    <project_license>GPL-2.0</project_license>
     <name>TreasureChest</name>
-    <summary>Native GOG Game Library Manager</summary>
-
+    <summary>Download and manage your GOG game library</summary>
     <description>
         <p>
-            TreasureChest is a fast, native GTK 4 and Libadwaita desktop application for managing and launching your GOG game library.
+            TreasureChest is a native Linux desktop client for downloading, installing,
+            and launching your GOG games using Wine, DOSBox, ScummVM, or native runtimes.
         </p>
     </description>
-
     <launchable type="desktop-id">io.github.lorencinibrdev.TreasureChest.desktop</launchable>
-    <developer_name>Anderson Lorencini</developer_name>
+    <url type="homepage">https://github.com/lorencinibrdev/TreasureChest</url>
+    <url type="bugtracker">https://github.com/lorencinibrdev/TreasureChest/issues</url>
+    <content_rating type="oars-1.1" />
+    <branding>
+        <color type="primary" scheme_preference="light">#3584e4</color>
+        <color type="primary" scheme_preference="dark">#1a5fb4</color>
+    </branding>
+    <screenshots>
+        <screenshot type="default">
+            <caption>Library grid view showing installed and available games</caption>
+            <image>https://raw.githubusercontent.com/lorencinibrdev/TreasureChest/main/screenshots/library.png</image>
+        </screenshot>
+    </screenshots>
+    <releases>
+        <release version="1.0.0" date="2026-11-30">
+            <description>
+                <p>Initial release with GOG library sync, installer support, and runner management.</p>
+            </description>
+        </release>
+    </releases>
 </component>
