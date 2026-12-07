@@ -3,19 +3,22 @@ using Adw;
 using Gtk;
 using TreasureChest.Source.Helpers;
 using TreasureChest.Source.Services;
+using TreasureChest.Source.Services.Install;
 using TreasureChest.Source.Services.Runners;
 using Spinner = Gtk.Spinner;
-using Window = Gtk.Window;
 
 namespace TreasureChest.Source.Dialogs;
 
 public class PreferencesDialog
 {
     // Private Members:
+    private MainWindow _parentWindow;
     private readonly PreferencesWindow _window;
 
-    public PreferencesDialog(Window parentWindow)
+    public PreferencesDialog(MainWindow parentWindow)
     {
+        _parentWindow = parentWindow;
+        
         _window = PreferencesWindow.New();
         _window.TransientFor = parentWindow;
         _window.Title = "Preferences";
@@ -53,8 +56,21 @@ public class PreferencesDialog
         var libraryRow = CreatePathRow(
             title: "Games Installation Folder",
             subtitle: SettingsService.Instance.LibraryFolder,
-            onSelectPath: path => SettingsService.Instance.LibraryFolder = path
-        );
+            onSelectPath: async path =>
+            {
+                SettingsService.Instance.LibraryFolder = path;
+
+                if (!InstallerService.HasExistingInstallations(path) ||
+                    !await ConfirmScanNewLibraryFolderDialog.ShowAsync(_window, path)) 
+                    return;
+                
+                var importedCount = await InstallerService.Instance.UpdateLibraryFromPreviousFolderForInstalledGames(path);
+
+                if (importedCount > 0)
+                {
+                    _parentWindow.ShowToastNotification($"Imported {importedCount} existing game(s) into your library.");
+                }
+            });
         
         var downloadsRow = CreatePathRow(
             title: "Installers Cache Folder",

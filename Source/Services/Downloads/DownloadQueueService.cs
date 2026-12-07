@@ -311,7 +311,7 @@ public class DownloadQueueService
         {
             downloadManifest = actualValue;
             return true;
-        }
+        }   
 
         downloadManifest = null;
         return false;

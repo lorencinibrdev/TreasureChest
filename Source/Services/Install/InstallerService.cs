@@ -355,6 +355,64 @@ public class InstallerService
             LibraryService.Instance.SetGameState(gameEntry.Id, EGameState.Installed);
         }
     }
+
+    public static bool HasExistingInstallations(string targetFolder)
+    {
+        if (string.IsNullOrWhiteSpace(targetFolder) || !Directory.Exists(targetFolder))
+            return false;
+        
+        return Directory.EnumerateDirectories(targetFolder).Any(dir => Directory.Exists(Path.Combine(dir, ".treasurechest")));
+    }
+
+    public async Task<int> UpdateLibraryFromPreviousFolderForInstalledGames(string targetFolder)
+    {
+        if (string.IsNullOrWhiteSpace(targetFolder) || !Directory.Exists(targetFolder))
+            return 0;
+        
+        // Fetching the current game list from the library service:
+        var importedCount = 0;
+        var gamesList = LibraryService.Instance.GetLoadedGames();
+        
+        // Now, for each game slug, we search the target folder for it:
+        foreach (var gameEntry in gamesList)
+        {
+            var gameDir = Path.Combine(targetFolder, gameEntry.Slug);
+            var manifestFilePath = Path.Combine(gameDir, ".treasurechest", $"{gameEntry.Slug}.json");
+
+            if (!File.Exists(manifestFilePath))
+                continue;
+            
+            try
+            {
+                await using var fileStream = File.OpenRead(manifestFilePath);
+                var manifestEntry = await JsonSerializer.DeserializeAsync<InstalledGameManifest>(fileStream, _serializerOptions);
+
+                if (manifestEntry is null || string.IsNullOrWhiteSpace(manifestEntry.GameSlug))
+                {
+                    await Console.Out.WriteLineAsync($"[WARN] - Malformed InstallManifest JSON structure on file: {manifestFilePath}");
+                    continue;
+                }
+                
+                manifestEntry.InstallDirectoryPath = gameDir;
+
+                _manifestCache[manifestEntry.GameSlug] = manifestEntry;
+                
+                RegisterInstallation(manifestEntry);
+
+                if (LibraryService.Instance.GetGameState(gameEntry.Id) != EGameState.Installed)
+                {
+                    LibraryService.Instance.SetGameState(gameEntry.Id, EGameState.Installed);
+                    importedCount++;
+                }
+            }
+            catch (Exception e)
+            {
+                await Console.Out.WriteLineAsync($"[WARN] - Failed to parse manifest '{manifestFilePath}': {e.Message}");
+            }
+        }
+        
+        return importedCount;
+    }
     
     private static async Task<bool> RunLinuxNativeInstallAsync(string setupFilePath, string targetFolderPath)
     {
