@@ -217,13 +217,13 @@ public class InstallerService
 
                 primaryTask = gameInfo.PlayTasks.FirstOrDefault(t => t is { IsPrimary: true }) ?? new GogPlayTaskEntry();
                 otherTasks = gameInfo.PlayTasks.FindAll(t => t is { IsPrimary: false });
-                
-                // Fixing the executable path and the working dir, to have the full path:
-                var fullExecutablePath = Path.Join(installDirectoryPath, primaryTask.Path.Replace("\\", "/"));
-                var fullWorkingDirectoryPath = Path.Join(installDirectoryPath, primaryTask.WorkingDirectory ?? string.Empty);
 
-                primaryTask.Path = fullExecutablePath;
-                primaryTask.WorkingDirectory = fullWorkingDirectoryPath;
+                ResolveTaskPaths(installDirectoryPath, primaryTask);
+
+                foreach (var task in otherTasks)
+                {
+                    ResolveTaskPaths(installDirectoryPath, task);
+                }
             }
             catch (Exception e)
             {
@@ -231,7 +231,7 @@ public class InstallerService
             }
         }
         
-        if (primaryTask is null)
+        if (primaryTask is null || string.IsNullOrWhiteSpace(primaryTask.Path))
         {
             Console.Out.WriteLine("[WARN] - No .info file found after GOG finished installation. Falling back to manual identification of the launcher...");
             
@@ -268,24 +268,25 @@ public class InstallerService
     
     private static string IdentifyGameLauncherFile(string installDirectoryPath)
     {
-        var fallbackScript = Directory.GetFiles(installDirectoryPath, "*.sh", SearchOption.TopDirectoryOnly)
-            .FirstOrDefault(f => !Path.GetFileName(f).Contains("uninstall", StringComparison.OrdinalIgnoreCase));
+        if (!Directory.Exists(installDirectoryPath))
+            return string.Empty;
 
-        if (!string.IsNullOrWhiteSpace(fallbackScript))
-            return fallbackScript;
-        
-        // Fallback to windows executable:
-        var fallbackExe = Directory.GetFiles(installDirectoryPath, "*.exe", SearchOption.TopDirectoryOnly)
-            .FirstOrDefault(f => !Path.GetFileName(f).Contains("uninstall", StringComparison.OrdinalIgnoreCase));
+        var options = new EnumerationOptions()
+        {
+            MatchCasing = MatchCasing.CaseInsensitive,
+            RecurseSubdirectories = false
+        };
 
-        if (!string.IsNullOrWhiteSpace(fallbackExe))
-            return fallbackExe;
-        
-        var fallbackDmg = Directory.GetFiles(installDirectoryPath, "*.dmg", SearchOption.TopDirectoryOnly)
-            .FirstOrDefault(f => !Path.GetFileName(f).Contains("uninstall", StringComparison.OrdinalIgnoreCase));
+        string[] extensions = ["*.sh", "*.exe", "*.dmg"];
 
-        if (!string.IsNullOrWhiteSpace(fallbackDmg))
-            return fallbackDmg;
+        foreach (var extension in extensions)
+        {
+            var match = Directory.EnumerateFiles(installDirectoryPath, extension, options)
+                .FirstOrDefault(f => !Path.GetFileName(f).Contains("uninstall", StringComparison.OrdinalIgnoreCase));
+
+            if (!string.IsNullOrWhiteSpace(match))
+                return match;
+        }
         
         return string.Empty;
     }
@@ -733,6 +734,60 @@ public class InstallerService
             Directory.CreateDirectory(destinationPath);
             MoveDirectoryContents(directoryPath, destinationPath, overwrite);
         }
+    }
+
+    private static void ResolveTaskPaths(string installDirectoryPath, GogPlayTaskEntry task)
+    {
+        var resolvedExecutable = ResolveCaseInsensitivePath(installDirectoryPath, task.Path, isDirectory: false);
+        
+        task.Path = !string.IsNullOrWhiteSpace(resolvedExecutable) 
+            ? resolvedExecutable 
+            : Path.Join(installDirectoryPath, task.Path.Replace('\\', Path.DirectorySeparatorChar));
+
+        if (string.IsNullOrWhiteSpace(task.WorkingDirectory))
+        {
+            task.WorkingDirectory = installDirectoryPath;
+        }
+        else
+        {
+            var resolvedWorkDir = ResolveCaseInsensitivePath(installDirectoryPath, task.WorkingDirectory, isDirectory: true);
+            task.WorkingDirectory = !string.IsNullOrWhiteSpace(resolvedWorkDir)
+                ? resolvedWorkDir
+                : Path.Join(installDirectoryPath, task.WorkingDirectory.Replace('\\', Path.DirectorySeparatorChar));
+        }
+    }
+
+    private static string ResolveCaseInsensitivePath(string baseDirectory, string relativePath, bool isDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(baseDirectory) || string.IsNullOrWhiteSpace(relativePath))
+            return string.Empty;
+
+        var normalizedRelative = relativePath.Replace('\\', Path.DirectorySeparatorChar);
+        var directCandidate = Path.Join(baseDirectory, normalizedRelative);
+
+        if (isDirectory ? Directory.Exists(directCandidate) : File.Exists(directCandidate))
+            return directCandidate;
+        
+        var segments = normalizedRelative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        var currentPath = baseDirectory;
+
+        foreach (var segment in segments)
+        {
+            if (!Directory.Exists(currentPath))
+                return string.Empty;
+
+            var match = Directory.EnumerateFileSystemEntries(currentPath)
+                .FirstOrDefault(f => string.Equals(Path.GetFileName(f), segment, StringComparison.OrdinalIgnoreCase));
+
+            if (string.IsNullOrWhiteSpace(match))
+                return string.Empty;
+            
+            currentPath = match;
+        }
+        
+        return (isDirectory ? Directory.Exists(currentPath) : File.Exists(currentPath)) 
+            ? currentPath 
+            : string.Empty;
     }
     
     // Properties:
