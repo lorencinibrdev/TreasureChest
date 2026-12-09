@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO.Compression;
 using TreasureChest.Source.Services.Downloads;
 
 namespace TreasureChest.Source.Services.Tools;
@@ -39,13 +41,37 @@ public static class ToolsManagerService
         }
         
         // Got a URL, trying to download:
-        foundToolPath = await DownloadQueueService.Instance.DownloadFileAsync(downloadUrl, baseToolsDirPath);
+        var downloadedFilePath = await DownloadQueueService.Instance.DownloadFileAsync(downloadUrl, baseToolsDirPath);
 
-        if (string.IsNullOrWhiteSpace(foundToolPath))
+        if (string.IsNullOrWhiteSpace(downloadedFilePath))
         {
             await Console.Out.WriteLineAsync($"[ERROR] - The requested tool '{toolType.ToString()}' is not available, and cannot be downloaded.");
             return string.Empty;
         }
+        
+        // Checking if the tool needs extraction:
+        if (IsArchive(downloadedFilePath))
+        {
+            await Console.Out.WriteLineAsync($"[INFO] - Extracting tool archive: {downloadedFilePath}");
+            var extracted = await ExtractArchiveAsync(downloadedFilePath, baseToolsDirPath);
+            File.Delete(downloadedFilePath);
+
+            if (!extracted)
+            {
+                await Console.Out.WriteLineAsync($"[ERROR] - Failed to extract tool archive: {downloadedFilePath}");
+                return string.Empty;
+            }
+        }
+
+        foundToolPath = FindBinaryInDownloadedFolderPath(binaryName, baseToolsDirPath);
+        
+        if (string.IsNullOrWhiteSpace(foundToolPath))
+        {
+            await Console.Out.WriteLineAsync($"[ERROR] - Executable '{binaryName}' was not found after extracting '{toolType}'.");
+            return string.Empty;
+        }
+        
+        EnsureExecutablePermissions(foundToolPath);
         
         // Found and downloaded:
         await Console.Out.WriteLineAsync($"[INFO] - Tool {toolType.ToString()} downloaded and saved in local path (local): {foundToolPath}");
@@ -64,7 +90,7 @@ public static class ToolsManagerService
         return searchDirectories.Select(directory => Path.Combine(directory, binaryName)).FirstOrDefault(File.Exists);
     }
     
-    public static string FindBinaryInDownloadedFolderPath(string binaryName, string targetDir)
+    public static string? FindBinaryInDownloadedFolderPath(string binaryName, string targetDir)
     {
         if (!Directory.Exists(targetDir) || string.IsNullOrWhiteSpace(binaryName))
             return null;
@@ -98,5 +124,61 @@ public static class ToolsManagerService
             EToolType.Python3 => "python3",
             _ => throw new ArgumentOutOfRangeException(nameof(toolType), toolType, null)
         };
+    }
+
+    private static bool IsArchive(string filePath)
+    {
+        return filePath.EndsWith(".tar.xz", StringComparison.OrdinalIgnoreCase)
+               || filePath.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)
+               || filePath.EndsWith(".tar", StringComparison.OrdinalIgnoreCase)
+               || filePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+               || filePath.EndsWith(".tar.bz2", StringComparison.OrdinalIgnoreCase)
+               || filePath.EndsWith(".tar.gz.bz", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<bool> ExtractArchiveAsync(string archivePath, string destinationDir)
+    {
+        if (!File.Exists(archivePath))
+            return false;
+        
+        Directory.CreateDirectory(destinationDir);
+        
+        if (archivePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            await ZipFile.ExtractToDirectoryAsync(archivePath, destinationDir, overwriteFiles: true);
+            return true;
+        }
+
+        var startInfo = new ProcessStartInfo()
+        {
+            FileName = "tar",
+            ArgumentList = { "-xf", archivePath, "-C", destinationDir },
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        using var process = Process.Start(startInfo);
+
+        if (process is null)
+            return false;
+
+        var stdErr = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+
+        if (process.ExitCode == 0) 
+            return true;
+        
+        await Console.Out.WriteLineAsync($"[ERROR] - 'tar' executable exited with code {process.ExitCode}: {stdErr}");
+        return false;
+    }
+
+    private static void EnsureExecutablePermissions(string filePath)
+    {
+        if (!File.Exists(filePath) || OperatingSystem.IsWindows())
+            return;
+
+        var mode = File.GetUnixFileMode(filePath);
+        File.SetUnixFileMode(filePath, mode | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
     }
 }
