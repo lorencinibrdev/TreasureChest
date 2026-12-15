@@ -45,7 +45,7 @@
     <Target Name="CompileTranslations" BeforeTargets="Build" Inputs="@(PoFiles)" Outputs="~/.local/share/io.github.lorencinibrdev.TreasureChest/locale/%(PoFiles.Filename)/LC_MESSAGES/TreasureChest.mo">
         <Message Text="[MSBUILD] Compiling translations for %(PoFiles.Filename)..." />
         <Exec Command="mkdir -p ~/.local/share/io.github.lorencinibrdev.TreasureChest/locale/%(PoFiles.Filename)/LC_MESSAGES" />
-        <Exec Command="msgfmt %(PoFiles.Identity) -o ~/.local/share/io.github.lorencinibrdev.TreasureChest/locale/%(PoFiles.Filename)/LC_MESSAGES/TreasureChest.mo" />
+        <Exec Command="if command -v msgfmt &gt;/dev/null 2&gt;&amp;1; then msgfmt %(PoFiles.Identity) -o ~/.local/share/io.github.lorencinibrdev.TreasureChest/locale/%(PoFiles.Filename)/LC_MESSAGES/TreasureChest.mo; fi" />
     </Target>
     
     <ItemGroup>
