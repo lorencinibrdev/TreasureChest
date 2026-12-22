@@ -9,7 +9,7 @@ using TreasureChest.Source.Services.Library;
 using TreasureChest.Source.Services.Runners;
 using Spinner = Adw.Spinner;
 
-namespace TreasureChest.Source.Views;
+namespace TreasureChest.Source.Views.GameDetails;
 
 public static class GameDetailsHelper
 {

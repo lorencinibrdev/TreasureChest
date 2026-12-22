@@ -18,4 +18,5 @@ public class GogResponseGameDetails
     [JsonPropertyName("game_type")] public string? GameType { get; init; }
     [JsonPropertyName("images")] public GogResponseImageLinks? Images { get; init; }
     [JsonPropertyName("dlcs")] [JsonConverter(typeof(GogResponseDlcInfoConverter))] public GogResponseDlcInformation? DlcInformation { get; init; }
+    [JsonPropertyName("description")] public GogResponseDescriptionData? Description { get; init; }
 }
