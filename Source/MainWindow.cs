@@ -6,6 +6,7 @@ using TreasureChest.Source.Services;
 using TreasureChest.Source.Services.GOG;
 using TreasureChest.Source.Services.Library;
 using TreasureChest.Source.Views;
+using TreasureChest.Source.Views.GameDetails;
 using TreasureChest.Source.Views.Library;
 using Application = Adw.Application;
 using ApplicationWindow = Adw.ApplicationWindow;
@@ -26,6 +27,8 @@ public partial class MainWindow
     private HeaderBar _mainHeaderBar = null!;
     private ToastOverlay _toastOverlay = null!;
     private Spinner _backgroundSyncSpinner = null!;
+
+    private Banner _offlineBanner = null!;
     
     // The views we have:
     private LibraryView _libraryView = null!;
@@ -83,8 +86,15 @@ public partial class MainWindow
         // The header bar:
         _mainHeaderBar = CreateHeaderBar(_mainAppViewStack);
         
+        // The Offline Banner:
+        _offlineBanner = Banner.New("Offline - Showing cached library");
+        _offlineBanner.ButtonLabel = "Retry";
+        _offlineBanner.Revealed = false;
+        _offlineBanner.OnButtonClicked += async (_, _) => await RetryOnlineSessionAsync();
+        
         var mainAppBox = Box.New(Orientation.Vertical, 0);
         mainAppBox.Append(_mainHeaderBar);
+        mainAppBox.Append(_offlineBanner);
         mainAppBox.Append(_mainAppViewStack);
         
         // Create factory views with navigation callbacks
@@ -119,6 +129,12 @@ public partial class MainWindow
                 return;
             }
         }
+
+        var isOffline = GogService.Instance.SessionState == ESessionState.Offline;
+        _offlineBanner.Revealed = isOffline;
+
+        if (isOffline)
+            return;
 
         var hasCachedGames = !isFreshLogin && LibraryService.Instance.GamesCount > 0;
         _backgroundSyncSpinner.Visible = hasCachedGames;
@@ -253,6 +269,38 @@ public partial class MainWindow
     private void SetRootState(EMainWindowViews targetView)
     {
         _rootStack.SetVisibleChildName(targetView.ToString());
+    }
+    
+    private async Task RetryOnlineSessionAsync()
+    {
+        _backgroundSyncSpinner.Visible = true;
+
+        try
+        {
+            if (!await GogService.Instance.RestoreSessionAsync())
+            {
+                SetRootState(EMainWindowViews.Welcome);
+                ShowToastNotification("Session expired. Please log in again.");
+                return;
+            }
+
+            var isOffline = GogService.Instance.SessionState == ESessionState.Offline;
+            _offlineBanner.Revealed = isOffline;
+
+            if (!isOffline)
+            {
+                await GogService.Instance.RefreshGameList();
+                ShowToastNotification("Back online. Library synchronized.");
+            }
+            else
+            {
+                ShowToastNotification("Still offline. Please check your connection.");
+            }
+        }
+        finally
+        {
+            _backgroundSyncSpinner.Visible = false;
+        }
     }
     
     // Properties:
