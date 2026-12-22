@@ -1,10 +1,25 @@
+using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
 using TreasureChest.Source.Helpers.GOG.Responses;
 using TreasureChest.Source.Services.Library;
 
 namespace TreasureChest.Source.Services.GOG;
+
+public enum ESessionState
+{
+    LoggedOut,
+    Online,
+    Offline
+}
+
+public enum TokenRefreshResult
+{
+    Success, 
+    Unauthorized, 
+    NetworkError
+}
 
 public class GogService
 {
@@ -15,15 +30,21 @@ public class GogService
     
     // Private Members:
     private readonly HttpClient _httpClient;
+    private readonly SemaphoreSlim _tokenRefreshLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, CacheEntry> _cache = [];
+    
     private GogTokenResponse? _tokens;
+    private DateTimeOffset _accessTokenExpiresAt = DateTimeOffset.MinValue;
     private GogUserDataResponse? _userData;
+
+    private sealed record CacheEntry(object Data, DateTimeOffset ExpiresAt);
 
     private GogService()
     {
-        _httpClient = new HttpClient(new HttpClientHandler
+        _httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
-            AllowAutoRedirect = false
-        });
+            Timeout = TimeSpan.FromSeconds(20)
+        };
     }
     
     public async Task<bool> Login(string? authCode)
@@ -31,138 +52,145 @@ public class GogService
         Secret.Module.Initialize();
 
         // If we did not get an authCode, then login modal either failed or was canceled.
-        if (string.IsNullOrEmpty(authCode))
-        {
-            await Console.Out.WriteLineAsync("[INFO] - Login failed or cancelled from modal dialog.");
+        if (string.IsNullOrWhiteSpace(authCode))
             return false;
-        }
         
-        // With the authCode, we can request the refresh tokens from GOG API's:
-        await RequestTokens(authCode);
+        // Fetching the tokens:
+        var (tokens, _) = await RequestTokensAsync(new Dictionary<string, string>
+        {
+            ["client_id"] = ClientId,
+            ["client_secret"] = ClientSecret,
+            ["grant_type"] = "authorization_code",
+            ["code"] = authCode,
+            ["redirect_uri"] = RedirectUri
+        });
 
-        if (_tokens is null || !_tokens.IsValid)
-        {
-            await Console.Out.WriteLineAsync("[ERROR] - Failed to retrieve the Login Tokens from GOG API's. Cannot Login.");
+        if (tokens is null || !tokens.IsValid)
             return false;
-        }
         
-        // If we reach here, then the tokens were successfully retrieved, and we can fetch the user details:
-        await RefreshUserInformation();
-        
-        // Finally, if we reach here, then login was successful, and all information was fetched. Saving it on the user's secret service:
-        await Console.Out.WriteLineAsync("[INFO] - Login successful!");
-        await Console.Out.WriteLineAsync($"[INFO] - Username: {_userData?.Username}, Id: {_userData?.UserId}, Email: {_userData?.Email}");
-        await Console.Out.WriteLineAsync("[INFO]: Saving the refresh token to the system's secret service...");
-        
-        await SaveRefreshTokenToKeyring();
+        SetTokens(tokens);
+
+        if (!await RefreshUserInformationAsync())
+            return false;
+
+        await SaveRefreshTokenToKeyringAsync();
         
         return true;
     }
     
     public async Task<bool> RestoreSessionAsync()
     {
-        // If we are not logged in, then cannot restore session:
         if (string.IsNullOrEmpty(SettingsService.Instance.SavedUsername))
             return false;
 
         Secret.Module.Initialize();
-        
-        if (_userData is null || !_userData.IsValid)
+
+        _userData ??= new GogUserDataResponse
         {
-            _userData = new GogUserDataResponse
+            Username = SettingsService.Instance.SavedUsername,
+            UserId = SettingsService.Instance.SavedUserId,
+            Email = SettingsService.Instance.SavedUserEmail
+        };
+
+        var refreshResult = await RefreshTokensAsync();
+
+        switch (refreshResult)
+        {
+            case TokenRefreshResult.Unauthorized:
+                ClearStoredSession();
+                return false;
+            case TokenRefreshResult.NetworkError:
+                SessionState = ESessionState.Offline;
+                await Console.Out.WriteLineAsync("[WARN] - Network unavailable. Restored session in Offline mode.");
+                return true;
+            case TokenRefreshResult.Success:
+            default:
+                if (!await RefreshUserInformationAsync())
+                {
+                    SessionState = ESessionState.Offline;
+                }
+
+                return true;
+        }
+    }
+
+    private void ClearStoredSession()
+    {
+        _tokens = null;
+        _userData = null;
+        _cache.Clear();
+        SessionState = ESessionState.LoggedOut;
+        SettingsService.Instance.SavedUsername = string.Empty;
+        SettingsService.Instance.SavedUserId = string.Empty;
+        SettingsService.Instance.SavedUserEmail = string.Empty;
+    }
+
+    private async Task<(GogTokenResponse? Tokens, bool IsAuthRejected)> RequestTokensAsync(Dictionary<string, string> body)
+    {
+        try
+        {
+            using var response = await _httpClient.PostAsync("https://auth.gog.com/token", new FormUrlEncodedContent(body));
+
+            if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
+                return (null, true);
+
+            if (!response.IsSuccessStatusCode)
+                return (null, false);
+            
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            var tokens = await JsonSerializer.DeserializeAsync<GogTokenResponse>(stream);
+            return (tokens, false);
+        }
+        catch (Exception)
+        {
+            return (null, false);
+        }
+    }
+
+    private async Task<TokenRefreshResult> RefreshTokensAsync()
+    {
+        await _tokenRefreshLock.WaitAsync();
+
+        try
+        {
+            if (_tokens is not null && DateTimeOffset.UtcNow < _accessTokenExpiresAt)
+                return TokenRefreshResult.Success;
+
+            var userName = _userData?.Username ?? SettingsService.Instance.SavedUsername;
+            var oldRefreshToken = _tokens?.RefreshToken ?? await SecretService.Instance.GetRefreshTokenAsync(userName);
+
+            if (string.IsNullOrWhiteSpace(oldRefreshToken))
+                return TokenRefreshResult.Unauthorized;
+
+            var (tokens, isAuthRejected) = await RequestTokensAsync(new Dictionary<string, string>()
             {
-                Username = SettingsService.Instance.SavedUsername,
-                UserId = SettingsService.Instance.SavedUserId,
-                Email = SettingsService.Instance.SavedUserEmail
-            };
-        }
-        
-        await Console.Out.WriteLineAsync($"[INFO] - Silently restoring user session for User: {_userData.Username}, Id: {_userData.UserId}...");
+                ["client_id"] = ClientId,
+                ["client_secret"] = ClientSecret,
+                ["grant_type"] = "refresh_token",
+                ["refresh_token"] = oldRefreshToken
+            });
 
-        if (!await RefreshTokens())
-        {
-            await Console.Out.WriteLineAsync("[ERROR] - Failed to refresh the session. User will need to login again...");
+            if (isAuthRejected)
+                return TokenRefreshResult.Unauthorized;
+
+            if (tokens is null || !tokens.IsValid)
+                return TokenRefreshResult.NetworkError;
             
-            IsLoggedIn = false;
-            SettingsService.Instance.SavedUsername = string.Empty;
-            SettingsService.Instance.SavedUserId = string.Empty;
-            SettingsService.Instance.SavedUserEmail = string.Empty;
-            
-            return false;
+            SetTokens(tokens);
+            await SaveRefreshTokenToKeyringAsync();
+            return TokenRefreshResult.Success;
         }
-
-        await RefreshUserInformation();
-        
-        await Console.Out.WriteLineAsync("[INFO] - Silent Login successful!");
-        return true;
-    }
-
-    private async Task<bool> RequestTokens(string authCode)
-    {
-        await Console.Out.WriteLineAsync("[INFO] - Fetching the user tokens (First Login)...");
-        
-        var requestBody = new Dictionary<string, string>
+        finally
         {
-            { "client_id", ClientId },
-            { "client_secret", ClientSecret },
-            { "grant_type", "authorization_code" },
-            { "code", authCode },
-            { "redirect_uri", RedirectUri },
-        };
-        
-        _tokens = (GogTokenResponse?)await CallPostApi<GogTokenResponse>(UrlTokenFetch, requestBody);
-
-        if (_tokens is not null && _tokens.IsValid) 
-            return true;
-        
-        await Console.Out.WriteLineAsync("[ERROR] - Failed to request new tokens...");
-        return false;
-
-    }
-
-    private async Task<bool> RefreshTokens()
-    {
-        // Trying to fetch from secret keyring:
-        await Console.Out.WriteLineAsync("[INFO] - Fetching the refresh tokens from the secret keyring...");
-
-        var userName = _userData?.Username ?? SettingsService.Instance.SavedUsername;
-        var oldRefreshToken = _tokens?.RefreshToken ?? await SecretService.Instance.GetRefreshTokenAsync(userName); 
-        
-        if (string.IsNullOrEmpty(oldRefreshToken))
-        {
-            await Console.Out.WriteLineAsync("[ERROR] - Failed to refresh the refresh token. This should not happen,and a new Login will be necessary.");
-            IsLoggedIn = false;
-            SettingsService.Instance.SavedUsername = string.Empty;
-            SettingsService.Instance.SavedUserId = string.Empty;
-            SettingsService.Instance.SavedUserEmail = string.Empty;
-            return false;
+            _tokenRefreshLock.Release();
         }
-
-        var requestBody = new Dictionary<string, string>
-        {
-            { "client_id", ClientId },
-            { "client_secret", ClientSecret },
-            { "grant_type", "refresh_token" },
-            { "refresh_token", oldRefreshToken }
-        };
-
-        await Console.Out.WriteLineAsync("[INFO] - Fetching the user tokens (Refresh)...");
-
-        _tokens = (GogTokenResponse?)await CallPostApi<GogTokenResponse>(UrlTokenFetch, requestBody); 
-
-        if (_tokens is null || !_tokens.IsValid) 
-            return false;
-        
-        await SaveRefreshTokenToKeyring();
-        
-        return true;
     }
 
     public async Task<bool> RefreshGameList()
     {
         await Console.Out.WriteLineAsync("[INFO] - Fetching the game list from GOG servers...");
 
-        var gameResponse = (GogOwnedGamesListResponse?) await CallGetApi<GogOwnedGamesListResponse>(UrlGameList);
+        var gameResponse = await GetJsonAsync<GogOwnedGamesListResponse>("https://embed.gog.com/user/data/games");
 
         if (gameResponse?.Games is null)
         {
@@ -176,24 +204,41 @@ public class GogService
         return true;
     }
 
-    public async Task<GogResponseGameContent?> FetchGameContentDetails(GameEntry game)
+    public Task<GogResponseGameContent?> FetchGameContentDetails(GameEntry gameEntry, bool forceRefresh = false)
     {
-        var urlToCall = $"{UrlGameDetails}{game.Id.ToString()}.json";
-        return await CallGetApi<GogResponseGameContent>(urlToCall) as GogResponseGameContent;
+        var cacheKey = $"content:{gameEntry.Id}";
+
+        return GetOrFetchCachedAsync(
+            cacheKey,
+            TimeSpan.FromHours(12),
+            forceRefresh,
+            () => GetJsonAsync<GogResponseGameContent>($"https://embed.gog.com/account/gameDetails/{gameEntry.Id}.json")
+        );
     }
     
-    public async Task<List<GogResponseGameDetails>?> FetchGameDlcContentDetails(GameEntry game)
+    public Task<GogProductDescriptionResponse?> FetchGameDescription(GameEntry gameEntry, bool forceRefresh = false)
+    {
+        var cacheKey = $"desc:{gameEntry.Id}";
+
+        return GetOrFetchCachedAsync(
+            cacheKey,
+            TimeSpan.FromDays(7),
+            forceRefresh,
+            () => GetJsonAsync<GogProductDescriptionResponse>($"https://api.gog.com/products/{gameEntry.Id}?expand=description")
+        );
+    }
+    
+    public Task<List<GogResponseGameDetails>?> FetchGameDlcContentDetails(GameEntry game, bool forceRefresh = false)
     {
         if (!game.HasDlc || string.IsNullOrWhiteSpace(game.GameLinks.AllProductsUrl))
-            return null;
+            return Task.FromResult<List<GogResponseGameDetails>?>(null);
 
-        return await CallGetApi<List<GogResponseGameDetails>>(game.GameLinks.AllProductsUrl) as List<GogResponseGameDetails>;
-    }
-
-    public async Task<GogProductDescriptionResponse?> FetchGameDescriptionAsync(long gameId)
-    {
-        var url = $"https://api.gog.com/products/{gameId}?expand=description";
-        return await CallGetApi<GogProductDescriptionResponse>(url) as GogProductDescriptionResponse;
+        return GetOrFetchCachedAsync(
+            $"dlcs:{game.Id}",
+            TimeSpan.FromHours(12),
+            forceRefresh,
+            () => GetJsonAsync<List<GogResponseGameDetails>>(game.GameLinks.AllProductsUrl)
+        );
     }
     
     public async Task<string> ResolveFinalDownloadUrlAsync(string manualUrl)
@@ -202,28 +247,25 @@ public class GogService
             ? $"https://www.gog.com{manualUrl}"
             : manualUrl;
 
-        var response = await CallGetApi(requestUrl);
+        using var response = await SendAuthorizedAsync(requestUrl, HttpCompletionOption.ResponseHeadersRead);
 
         if (response is null || (int)response.StatusCode is < 300 or > 399)
             return requestUrl;
 
         var redirectUri = response.Headers.Location;
 
-        if (redirectUri is not null)
-        {
-            return redirectUri.IsAbsoluteUri
-                ? redirectUri.ToString()
-                : $"https://www.gog.com{{redirectUri}}";
-        }
+        if (redirectUri is null)
+            return requestUrl;
 
-        return requestUrl;
+        return redirectUri.IsAbsoluteUri
+            ? redirectUri.ToString()
+            : $"https://www.gog.com{redirectUri}";
     }
 
-    private async Task<bool> ProcessGameList(GogOwnedGamesListResponse gameList)
+    private async Task ProcessGameList(GogOwnedGamesListResponse gameList)
     {
-        if (gameList.Games is null)
-            return false;
-        
+        if (gameList.Games is null) return;
+
         var finalGameList = new List<GogResponseGameDetails>();
         var batches = gameList.Games.Chunk(50).ToList();
         var count = 1;
@@ -233,7 +275,7 @@ public class GogService
             await Console.Out.WriteLineAsync($"[INFO] - Fetching game details (Batch {count} of {batches.Count})...)");
             
             var idList = string.Join(",", batch);
-            var url = $"https://embed.gog.com/products?ids={idList}?expand=description";
+            var url = $"https://embed.gog.com/products?ids={idList}&expand=description";
             
             var response = await _httpClient.GetAsync(url);
 
@@ -262,20 +304,15 @@ public class GogService
         }
         
         // Do we have anything to sync?
-        if (finalGameList.Count == 0) 
-            return true;
-        
+        if (finalGameList.Count == 0) return;
+
         await LibraryService.Instance.CommitGamesAsync(finalGameList, true);
         await Console.Out.WriteAsync($"[INFO] - Commited a total of {finalGameList.Count} games to the LibraryService.");
-
-        return true;
     }
 
-    private async Task<bool> RefreshUserInformation()
+    private async Task<bool> RefreshUserInformationAsync()
     {
-        await Console.Out.WriteLineAsync("[INFO] - Fetching the user information...");
-        
-        _userData = (GogUserDataResponse?)await CallGetApi<GogUserDataResponse>(UrlUserData);
+        _userData = await GetJsonAsync<GogUserDataResponse>("https://embed.gog.com/userData.json");
 
         if (_userData is null || !_userData.IsValid)
         {
@@ -287,130 +324,119 @@ public class GogService
         SettingsService.Instance.SavedUsername = _userData.Username!;
         SettingsService.Instance.SavedUserId = _userData.UserId!;
         SettingsService.Instance.SavedUserEmail = _userData.Email!;
-        IsLoggedIn = true;
+        SessionState = ESessionState.Online;
         
         return true;
     }
 
-    private async Task<bool> SaveRefreshTokenToKeyring()
+    private async Task SaveRefreshTokenToKeyringAsync()
     {
-        await Console.Out.WriteLineAsync("[INFO] - Saving the user information on the system keyring...");
-
         var username = _userData?.Username;
         var refreshToken = _tokens?.RefreshToken;
 
         if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(refreshToken))
-        {
-            await Console.Out.WriteLineAsync("[ERROR] - Requested to save data to Secret Keyring, but data is empty/null.");
-            return false;
-        }
-
-        var saved = false;
+            return;
         
         try
         {
-            saved = await SecretService.Instance.SaveRefreshTokenAsync(username, refreshToken);
-
-            if (saved)
-            {
-                await Console.Out.WriteLineAsync("[INFO] - Successfully stored the refresh token on the system LibSecret.");
-            }
+            await SecretService.Instance.SaveRefreshTokenAsync(username, refreshToken);
         }
         catch
         {
             // ignored
         }
-        
-        return saved;
     }
 
-    private async Task<object?> CallGetApi<T>(string url)
+    private void SetTokens(GogTokenResponse tokens)
     {
-        if (_tokens is null || string.IsNullOrEmpty(_tokens.AccessToken))
-        {
-            await Console.Out.WriteLineAsync("[ERROR] - Stored access token is empty or null. Cannot make API call");
-            return null;
-        }
+        _tokens = tokens;
+        var ttlSeconds = tokens.ExpiresIn > 120 ? tokens.ExpiresIn - 60 : 3000;
+        _accessTokenExpiresAt = DateTimeOffset.UtcNow.AddSeconds(ttlSeconds);
+    }
+
+    private async Task<T?> GetJsonAsync<T>(string url)
+    {
+        using var response = await SendAuthorizedAsync(url, HttpCompletionOption.ResponseContentRead);
+
+        if (response is null || !response.IsSuccessStatusCode)
+            return default;
         
-        await Console.Out.WriteLineAsync($"[INFO] - Sending GET request to {url}...");
-        
-        try
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        return await JsonSerializer.DeserializeAsync<T>(stream);
+    }
+
+    private Task<HttpResponseMessage> SendOnceAsync(string url, HttpCompletionOption completionOption)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokens!.AccessToken);
+        return _httpClient.SendAsync(request, completionOption);
+    }
+
+    private async Task<HttpResponseMessage?> SendAuthorizedAsync(string url, HttpCompletionOption completionOption)
+    {
+        if (_tokens is null || DateTimeOffset.UtcNow >= _accessTokenExpiresAt)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokens.AccessToken);
-            
-            var response = await _httpClient.SendAsync(request);
-            response.EnsureSuccessStatusCode();
-            
-            var jsonText = await response.Content.ReadAsStringAsync();
-            return JsonSerializer.Deserialize<T>(jsonText);
-        }
-        catch(Exception e)
-        {
-            await Console.Out.WriteLineAsync($"[ERROR] - Got exception: {e.Message}");
+            if (await RefreshTokensAsync() != TokenRefreshResult.Success)
+                return null;
         }
 
-        return null;
-    }
-    
-    private async Task<HttpResponseMessage?> CallGetApi(string url)
-    {
-        if (_tokens is null || string.IsNullOrEmpty(_tokens.AccessToken))
-        {
-            await Console.Out.WriteLineAsync("[ERROR] - Stored access token is empty or null. Cannot make API call");
-            return null;
-        }
-        
-        await Console.Out.WriteLineAsync($"[INFO] - Sending GET request to {url}...");
-        
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokens.AccessToken);
-            var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            var response = await SendOnceAsync(url, completionOption);
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                response.Dispose();
+                _accessTokenExpiresAt = DateTimeOffset.MinValue;
+
+                if (await RefreshTokensAsync() != TokenRefreshResult.Success)
+                    return null;
+
+                response = await SendOnceAsync(url, completionOption);
+            }
+
+            SessionState = ESessionState.Online;
             return response;
         }
-        catch(Exception e)
+        catch (HttpRequestException)
         {
-            await Console.Out.WriteLineAsync($"[ERROR] - Got exception: {e.Message}");
-        }
-
-        return null;
-    }
-    
-    private async Task<object?> CallPostApi<T>(string url, Dictionary<string, string> requestBody)
-    {
-        await Console.Out.WriteLineAsync($"[INFO] - Sending POST request to {url}...");
-
-        try
-        {
-            var response = await _httpClient.PostAsync(url, new FormUrlEncodedContent(requestBody));
-
-            if (!response.IsSuccessStatusCode)
+            if (IsLoggedIn)
             {
-                var error = await response.Content.ReadAsStringAsync();
-                await Console.Out.WriteLineAsync($"[ERROR] - API returned {response.StatusCode}: {error}");
-                return null;
+                SessionState = ESessionState.Offline;
             }
 
-            response.EnsureSuccessStatusCode();
-            var jsonText = await response.Content.ReadAsStringAsync();
-            return JsonSerializer.Deserialize<T>(jsonText);
+            return null;
         }
-        catch
+        catch (TaskCanceledException)
         {
-            // ignored
+            return null;
         }
-        
-        return null;
+    }
+
+    private async Task<T?> GetOrFetchCachedAsync<T>(string key, TimeSpan ttl, bool forceRefresh, Func<Task<T?>> fetcher)
+        where T : class
+    {
+        if (!forceRefresh && _cache.TryGetValue(key, out var entry) &&
+            DateTimeOffset.UtcNow < entry.ExpiresAt && entry.Data is T typedValue)
+        {
+            return typedValue;
+        }
+
+        var fresh = await fetcher();
+
+        if (fresh is not null)
+        {
+            _cache[key] = new CacheEntry(fresh, DateTimeOffset.UtcNow.Add(ttl));
+        }
+
+        return fresh;
     }
     
     // Properties:
     public static GogService Instance { get; } = new();
-    public bool IsLoggedIn { get; private set; }
-    public string UrlAuth { get; } = $"https://auth.gog.com/auth?client_id={ClientId}&redirect_uri={RedirectUri}&response_type=code&layout=client2";
-    private string UrlTokenFetch { get; } = "https://auth.gog.com/token";
-    private string UrlUserData { get; } = "https://embed.gog.com/userData.json";
-    private string UrlGameList { get; } = "https://embed.gog.com/user/data/games";
-    private string UrlGameDetails { get; } = "https://embed.gog.com/account/gameDetails/";
+    public ESessionState SessionState { get; private set; } = ESessionState.LoggedOut;
+    public bool IsLoggedIn => SessionState is ESessionState.Online or ESessionState.Offline;
+    
+    // The URL's used by the class:
+    public static string UrlAuth => $"https://auth.gog.com/auth?client_id={ClientId}&redirect_uri={RedirectUri}&response_type=code&layout=client2";
 }
