@@ -42,7 +42,7 @@ public class LoginDialog
 
     public async Task<string?> ShowAndAuthenticateAsync()
     {
-        _webView.LoadUri(GogService.Instance.UrlAuth);
+        _webView.LoadUri(GogService.UrlAuth);
         _modalDialog.Present(_parentWindow);
         return await _tcs.Task;
     }

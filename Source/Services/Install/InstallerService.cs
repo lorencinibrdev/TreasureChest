@@ -79,7 +79,7 @@ public class InstallerService
         
         // Publishing the installation has started:
         LibraryService.Instance.SetGameState(gameEntry.Id, EGameState.Installing);
-
+    
         await Console.Out.WriteLineAsync($"[INFO] - Requested installation of '{gameEntry.Title}'");
         await Console.Out.WriteLineAsync($"[INFO] - Source folder for installation files: {downloadManifest.DownloadDirectoryPath}");
         await Console.Out.WriteLineAsync($"[INFO] - Target folder for installation: {targetFolderPath}");

@@ -84,6 +84,18 @@ public class LibraryService
         gameEntry = null;
         return false;
     }
+    
+    public bool TryGetRawGameResponseData(long gameId, [NotNullWhen(true)] out GogResponseGameDetails? gameResponseData)
+    {
+        if (_gameDetailsRawResponses.TryGetValue(gameId, out var foundGame))
+        {
+            gameResponseData = foundGame;
+            return true;
+        }
+
+        gameResponseData = null;
+        return false;
+    }
 
     public async Task SaveLibraryAsync()
     {
@@ -102,14 +114,14 @@ public class LibraryService
         }
     }
 
-    public async Task<bool> LoadLibraryFromCacheAsync()
+    public async Task LoadLibraryFromCacheAsync()
     {
         await Console.Out.WriteLineAsync($"[INFO] - Loading the user library from the cached file: '{LibraryFilePath}'...");
         
         if (!File.Exists(LibraryFilePath))
         {
             await Console.Out.WriteLineAsync("[WARN] - Cached library file does not exists...");
-            return false;
+            return;
         }
 
         try
@@ -119,8 +131,7 @@ public class LibraryService
             await using var fileStream = File.OpenRead(LibraryFilePath);
             var loadedLibrary = await JsonSerializer.DeserializeAsync<List<GogResponseGameDetails>>(fileStream);
 
-            if (loadedLibrary is null)
-                return false;
+            if (loadedLibrary is null) return;
 
             AddGames(loadedLibrary);
 
@@ -129,13 +140,11 @@ public class LibraryService
             await Console.Out.WriteLineAsync($"[INFO] - Successfully loaded the cached library file. {loadedLibrary.Count} games loaded from disk.");
             
             LibraryUpdated?.Invoke();
-            return true;
         }
         catch (Exception e)
         {
             await Console.Out.WriteLineAsync($"[WARN] - Could not parse the cached library file: '{LibraryFilePath}'.");
             await Console.Out.WriteLineAsync(e.Message);
-            return false;
         }
     }
 

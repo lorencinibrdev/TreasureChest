@@ -5,6 +5,7 @@ using TreasureChest.Source.Services.Downloads;
 using TreasureChest.Source.Services.Install;
 using TreasureChest.Source.Services.Launcher;
 using TreasureChest.Source.Services.Library;
+using TreasureChest.Source.Views.GameDetails;
 
 namespace TreasureChest.Source.Views.Library;
 
